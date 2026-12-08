@@ -12,7 +12,7 @@
   const VERT = `attribute vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
   const FRAG = `
 precision highp float;
-uniform vec2 uRes; uniform float uTime; uniform float uMode; uniform float uSeed;
+uniform vec2 uRes; uniform float uTime; uniform float uMode; uniform float uSeed; uniform float uIntro;
 const vec3 GOLD = vec3(0.86,0.69,0.40);
 const vec3 SKY  = vec3(0.56,0.71,1.00);
 const vec3 INK  = vec3(0.043,0.071,0.133);
@@ -33,6 +33,8 @@ vec3 chrome(float n, float s, float t){
   c = mix(c, iri, rim*0.42);
   c *= mix(1., 0.62, smoothstep(0.94, 1., abs(n)));
   c += GOLD*0.40*exp(-pow((s - 1.25 - 0.35*sin(t*0.18))*2.2, 2.))*exp(-pow((n - 0.3)*2.8, 2.));
+  c += vec3(1.)*0.22*exp(-pow((fract(s*0.32 - t*0.045) - 0.5)*7., 2.))*pow(nz, 3.);
+  c += SKY*0.18*exp(-pow((fract(s*0.21 - t*0.03 + 0.4) - 0.5)*8., 2.))*smoothstep(0.4, 0.9, abs(n));
   return clamp(c, 0., 1.);
 }
 
@@ -54,15 +56,18 @@ void main(){
     col = vec3(1.);
     for (int k = 0; k < 5; k++) {
       float i = float(k);
-      float y  = ribbonY(p.x, i, a, t);
-      float y2 = ribbonY(p.x + 0.002, i, a, t);
+      float lift = (1. - uIntro) * (0.16 + 0.03*i);
+      float y  = ribbonY(p.x, i, a, t) - lift;
+      float y2 = ribbonY(p.x + 0.002, i, a, t) - lift;
+      float head = uIntro * (a + 0.9) - 0.35 - i*0.06*(1. - uIntro);
+      float vis = 1. - smoothstep(head - 0.32, head, p.x);
       float slope = (y2 - y) / 0.002;
       float w = 0.062 - 0.008*abs(i - 2.);
       float d = (p.y - y) / sqrt(1. + slope*slope) / w;
       float sh = exp(-pow((d + 1.25)*1.1, 2.)) * 0.10;      /* soft shadow under the band */
-      col *= 1. - sh;
+      col *= 1. - sh*vis;
       float aa = 2.0 / (uRes.y * w);
-      float m = 1. - smoothstep(1. - aa, 1., abs(d));
+      float m = (1. - smoothstep(1. - aa, 1., abs(d))) * vis;
       col = mix(col, chrome(clamp(d, -1., 1.), p.x + i*0.8, t), m);
     }
   }
@@ -137,6 +142,10 @@ void main(){
     const uRes = gl.getUniformLocation(prog, 'uRes'), uTime = gl.getUniformLocation(prog, 'uTime');
     gl.uniform1f(gl.getUniformLocation(prog, 'uMode'), mode);
     gl.uniform1f(gl.getUniformLocation(prog, 'uSeed'), seed);
+    const uIntro = gl.getUniformLocation(prog, 'uIntro');
+    const waits = mode === 0 && canvas.closest('.sec--hero') && document.documentElement.classList.contains('intro-on');
+    let intro = waits ? 0 : 1, introStart = 0;
+    gl.uniform1f(uIntro, intro);
 
     const quality = mode === 0 ? 1 : 0.6;           /* soft looks render at lower resolution */
     let w = 0, h = 0, visible = false, raf = 0, t0 = performance.now() - seed * 4000;
@@ -148,11 +157,20 @@ void main(){
       gl.viewport(0, 0, w, h); gl.uniform2f(uRes, w, h);
     };
     const draw = (now) => {
+      if (introStart) {
+        const k = Math.min(1, (now - introStart) / 2200);
+        intro = 1 - Math.pow(1 - k, 3);
+        gl.uniform1f(uIntro, intro);
+        if (k >= 1) introStart = 0;
+      }
       gl.uniform1f(uTime, (now - t0) / 1000);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       canvas.classList.add('is-ready');
     };
-    const loop = (now) => { draw(now); if (visible && !reduce) raf = requestAnimationFrame(loop); };
+    const loop = (now) => { draw(now); if ((visible && !reduce) || introStart) raf = requestAnimationFrame(loop); };
+    if (waits) document.addEventListener('anj:intro', () => {
+      introStart = performance.now(); cancelAnimationFrame(raf); raf = requestAnimationFrame(loop);
+    }, { once: true });
     size(); draw(performance.now());
     new ResizeObserver(() => { size(); if (!visible || reduce) draw(performance.now()); }).observe(canvas);
     new IntersectionObserver(([e]) => {
@@ -192,13 +210,77 @@ void main(){
   onScroll();
 
   /* ---------------------------------------------------------------- 3. Reveal */
-  if (!reduce && 'IntersectionObserver' in window) {
-    const io = new IntersectionObserver((es) => es.forEach(e => {
-      if (e.isIntersecting) { e.target.classList.add('is-in'); io.unobserve(e.target); }
-    }), { threshold: 0.15 });
-    document.querySelectorAll('[data-reveal]').forEach(el => io.observe(el));
+  /* big headings rise word by word from behind a mask; the rest fades up */
+  const split = (el) => {
+    let i = 0;
+    const walk = (node) => [...node.childNodes].forEach(n => {
+      if (n.nodeType === 3) {
+        const frag = document.createDocumentFragment();
+        n.textContent.split(/(\s+)/).forEach(part => {
+          if (!part) return;
+          if (/^\s+$/.test(part)) { frag.appendChild(document.createTextNode(part)); return; }
+          const w = document.createElement('span'); w.className = 'sw';
+          const inner = document.createElement('span'); inner.textContent = part; inner.style.setProperty('--i', i++);
+          w.appendChild(inner); frag.appendChild(w);
+        });
+        n.replaceWith(frag);
+      } else if (n.nodeType === 1 && n.tagName !== 'BR') walk(n);
+    });
+    const c = el.cloneNode(true); c.querySelectorAll('br').forEach(b => b.replaceWith(' '));
+    el.setAttribute('aria-label', c.textContent.replace(/\s+/g, ' ').trim());
+    walk(el);
+    [...el.querySelectorAll('.sw')].forEach(w => w.setAttribute('aria-hidden', 'true'));
+    el.setAttribute('data-split', '');
+  };
+  if (!reduce) document.querySelectorAll('h1[data-reveal], h2.t-display[data-reveal], h2.t-xl[data-reveal]').forEach(split);
+
+  const startReveals = () => {
+    if (!reduce && 'IntersectionObserver' in window) {
+      const io = new IntersectionObserver((es) => es.forEach(e => {
+        if (e.isIntersecting) { e.target.classList.add('is-in'); io.unobserve(e.target); }
+      }), { threshold: 0.15 });
+      document.querySelectorAll('[data-reveal]').forEach(el => io.observe(el));
+    } else {
+      document.querySelectorAll('[data-reveal]').forEach(el => el.classList.add('is-in'));
+    }
+  };
+
+  /* ---------------------------------------------------------------- 3b. Opening sequence */
+  const introEl = document.querySelector('.intro');
+  if (root.classList.contains('intro-on') && introEl && !reduce) {
+    const mark = introEl.querySelector('.intro__mark');
+    const logo = document.querySelector('.hdr .logo');
+    let done = false;
+    const finish = () => {
+      if (done) return; done = true;
+      root.classList.add('intro-docked');
+      introEl.remove();
+      root.classList.remove('intro-on');
+      try { sessionStorage.setItem('anj-intro', '1'); } catch (e) {}
+    };
+    const dock = () => {
+      const a = mark.getBoundingClientRect(), b = logo.getBoundingClientRect();
+      const s = b.height / a.height * 0.95;
+      const dx = (b.left + 34) - a.left, dy = (b.top + b.height / 2) - (a.top + a.height / 2);
+      const ease = 'cubic-bezier(.5,0,0,1)';
+      mark.style.transformOrigin = 'left center';
+      mark.animate([{ transform: 'none', opacity: 1, offset: 0 }, { opacity: 1, offset: 0.55 }, { transform: `translate(${dx}px, ${dy}px) scale(${s})`, opacity: 0, offset: 1 }],
+        { duration: 800, easing: ease, fill: 'forwards' });
+      setTimeout(() => {
+        root.classList.add('intro-docked');                 /* header fades in where the mark lands */
+        document.dispatchEvent(new Event('anj:intro'));     /* ribbons sweep in */
+        introEl.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 450, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' })
+          .finished.then(finish);
+        startReveals();
+      }, 380);
+    };
+    if (document.readyState === 'complete') setTimeout(dock, 2500);
+    else addEventListener('load', () => setTimeout(dock, Math.max(600, 2500 - performance.now())), { once: true });
+    setTimeout(() => { if (!done) { document.dispatchEvent(new Event('anj:intro')); startReveals(); finish(); } }, 7000);
   } else {
-    document.querySelectorAll('[data-reveal]').forEach(el => el.classList.add('is-in'));
+    introEl?.remove();
+    root.classList.add('intro-docked');
+    startReveals();
   }
 
   /* ---------------------------------------------------------------- 4a. Grant check */

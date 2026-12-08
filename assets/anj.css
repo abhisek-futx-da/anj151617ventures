@@ -294,3 +294,38 @@ a.list__row .t-title { transition: color .25s; }
   .person__mono { max-height: 380px; }
   .ftr__word { font-size: 13.5vw; }
 }
+
+/* ---------- opening sequence ---------- */
+.intro { display: none; }
+.intro-on .intro {
+  display: flex; position: fixed; inset: 0; z-index: 200; align-items: center; justify-content: center;
+  background: #fff; pointer-events: auto;
+}
+.intro__mark {
+  display: flex; align-items: center; font-size: clamp(22px, 2.2vw, 34px); font-weight: 500; letter-spacing: -0.015em;
+  color: var(--ink); white-space: nowrap; will-change: transform, opacity;
+}
+.intro__word { display: inline-block; opacity: 0; }
+.intro__word--a { animation: intro-in-a .8s cubic-bezier(0, 0, 0, 1) .12s both; }
+.intro__word--b { animation: intro-in-b .8s cubic-bezier(0, 0, 0, 1) .12s both; }
+@keyframes intro-in-a { from { opacity: 0; transform: translateX(22px); } to { opacity: 1; transform: none; } }
+@keyframes intro-in-b { from { opacity: 0; transform: translateX(-22px); } to { opacity: 1; transform: none; } }
+.intro__dock { display: inline-flex; justify-content: center; width: .5em; animation: intro-spread 1.5s cubic-bezier(.5, 0, 0, 1) .85s both; }
+@keyframes intro-spread { from { width: .5em; } to { width: 3.6em; } }
+.intro__dock svg { width: 2.4em; height: auto; overflow: visible; }
+.intro__arc { stroke-dasharray: 1; stroke-dashoffset: 1; }
+.intro__arc--1 { animation: intro-draw 1.25s cubic-bezier(.5, 0, 0, 1) 1.05s forwards; }
+.intro__arc--2 { animation: intro-draw 1.05s cubic-bezier(.5, 0, 0, 1) 1.35s forwards; }
+@keyframes intro-draw { to { stroke-dashoffset: 0; } }
+/* while the intro plays, the header waits and the page under it holds still */
+.intro-on:not(.intro-docked) .hdr { opacity: 0; }
+.hdr { transition: color .3s var(--ease), opacity .6s var(--ease); }
+.intro-on body { overflow: hidden; }
+.intro-docked body { overflow: auto; }
+
+/* ---------- headings that rise word by word ---------- */
+.js [data-split] { opacity: 1 !important; transform: none !important; }
+.sw { display: inline-block; overflow: clip; overflow-clip-margin: .12em; vertical-align: top; padding-bottom: .08em; margin-bottom: -.08em; }
+.sw > span { display: inline-block; transform: translateY(108%); transition: transform 1s cubic-bezier(.2, .75, 0, 1); transition-delay: calc(var(--i, 0) * 42ms); }
+.is-in .sw > span, [data-split].is-in .sw > span { transform: none; }
+@media (prefers-reduced-motion: reduce) { .sw > span { transform: none; transition: none; } }
